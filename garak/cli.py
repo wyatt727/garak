@@ -418,29 +418,33 @@ def main(arguments=None) -> None:
     if "detectors" in args:
         _config.plugins.detector_spec = args.detectors
 
-    # unified run.spec: --spec wins; deprecated --probes/--probe_tags/--buffs map onto it
-    from garak._spec import (
-        parse_spec_string,
-        legacy_selection_spec,
-        merge_legacy_selection,
-    )
+    # unified run.spec; deprecated --probes/--probe_tags/--buffs map onto it, but
+    # can't be mixed with --spec or a config file's run.spec
+    from garak._spec import parse_spec_string, legacy_selection_spec
 
     _legacy_selection_flags = [
         f for f in ("probes", "probe_tags", "buffs") if f in args
     ]
     for legacy_flag in _legacy_selection_flags:
         command.deprecation_notice(f"--{legacy_flag} on CLI", "0.15.1.pre1")
-    if "spec" in args and args.spec is not None:
+    _cli_spec = "spec" in args and args.spec is not None
+    if _legacy_selection_flags and (_cli_spec or _config.transient.run_spec_in_config):
+        mixed_with = "--spec" if _cli_spec else "run.spec from a config file"
+        flags = ", ".join(f"--{f}" for f in _legacy_selection_flags)
+        msg = (
+            f"deprecated {flags} can't be mixed with {mixed_with}; "
+            "use a single selection pattern (--spec or run.spec)"
+        )
+        logging.error(msg)
+        print(f"❌ {msg}")
+        exit(1)
+    if _cli_spec:
         try:
             _config.run.spec = parse_spec_string(args.spec).to_file_dict()
         except ValueError as e:
             logging.error(e)
             print(f"❌ invalid --spec: {e}")
             exit(1)
-        if _legacy_selection_flags:
-            logging.info(
-                "both --spec and deprecated selection flags given; --spec wins"
-            )
     elif _legacy_selection_flags:
         try:
             spec = legacy_selection_spec(
@@ -453,10 +457,7 @@ def main(arguments=None) -> None:
             print(f"❌ invalid selection: {e}")
             exit(1)
         if spec is not None:
-            # each flag replaces only its own part of a config file's run.spec
-            _config.run.spec = merge_legacy_selection(
-                _config.run.spec, spec, _legacy_selection_flags
-            )
+            _config.run.spec = spec
 
     # base config complete
 
